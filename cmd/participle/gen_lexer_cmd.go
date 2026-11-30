@@ -75,10 +75,11 @@ var (
 		"IsReturn": func(r lexer.Rule) bool {
 			return r == lexer.ReturnRule
 		},
-		"OrderRules": orderRules,
-		"HaveBackrefs": func(def *lexer.StatefulDefinition, state string) bool {
+		"OrderRules":  orderRules,
+		"HasBackrefs": hasBackrefs,
+		"StateHasBackrefs": func(def *lexer.StatefulDefinition, state string) bool {
 			for _, rule := range def.Rules()[state] {
-				if codegenBackrefRe.MatchString(rule.Pattern) {
+				if hasBackrefs(rule.Pattern) {
 					return true
 				}
 			}
@@ -138,13 +139,31 @@ func orderRules(rules lexer.Rules) []orderedRule {
 	return orderedRules
 }
 
+func hasBackrefs(pattern string) bool {
+	for _, match := range codegenBackrefRe.FindAllStringSubmatch(pattern, -1) {
+		if len(match[1])%2 != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func generateRegexMatch(w io.Writer, lexerName, name, pattern string) error {
-	if codegenBackrefRe.FindStringIndex(pattern) != nil {
-		fmt.Fprintf(w, "func match%s%s(s string, p int, backrefs []string) (groups []int) {\n", lexerName, name)
-		fmt.Fprintf(w, "  re, err := lexer.BackrefRegex(%sBackRefCache, %q, backrefs)\n", lexerName, pattern)
-		fmt.Fprintf(w, "  if err != nil { panic(fmt.Sprintf(\"%%s: %%s\", err, backrefs)) }\n")
-		fmt.Fprintf(w, "  return re.FindStringSubmatchIndex(s[p:])\n")
-		fmt.Fprintf(w, "}\n")
+	if hasBackrefs(pattern) {
+		fmt.Fprintf(w, `func match%s%s(s string, p int, backrefs []string) ([]int, error) {
+	re, err := lexer.BackrefRegex(&%sBackRefCache, %q, backrefs)
+	if err != nil {
+		return nil, err
+	}
+	groups := re.FindStringSubmatchIndex(s[p:])
+	for i, offset := range groups {
+		if offset >= 0 {
+			groups[i] = p + offset
+		}
+	}
+	return groups, nil
+}
+`, lexerName, name, lexerName, pattern)
 		return nil
 	}
 	re, err := syntax.Parse(pattern, syntax.Perl)

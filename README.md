@@ -434,7 +434,9 @@ lexer.
 **Known limitations of the code generated lexer:**
 
 * The lexer is always greedy. e.g., the regex `"[A-Z][A-Z][A-Z]?T"` will not match `"EST"` in the generated lexer because the quest operator is a greedy match and does not "give back" to try other possibilities; you can overcome by using `|` if you have a non-greedy match, e.g., `"[A-Z][A-Z]|(?:[A-Z]T|T)"` will produce correct results in both lexers (see [#276](https://github.com/alecthomas/participle/issues/276) for more detail); this limitation allows the generated lexer to be very fast and memory efficient
-* Backreferences in regular expressions are not currently supported
+
+Rules that use backreferences to captures from a parent state use Go's regular
+expression matcher. The lexer generates matchers for its other rules.
 
 ## Options
 
