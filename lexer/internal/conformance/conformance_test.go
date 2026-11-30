@@ -24,7 +24,7 @@ var conformanceLexer = lexer.MustStateful(lexer.Rules{
 	},
 	"ExprTest": {
 		{"ExprString", `"`, lexer.Push("ExprString")},
-		// {"ExprHeredoc", `<<(\w+)`, lexer.Push("ExprHeredoc")},
+		{"ExprHeredoc", `<<(\w*)`, lexer.Push("ExprHeredoc")},
 	},
 	"ExprString": {
 		{"ExprEscaped", `\\.`, nil},
@@ -44,13 +44,14 @@ var conformanceLexer = lexer.MustStateful(lexer.Rules{
 		{"Ident", `\w+`, nil},
 		lexer.Return(),
 	},
-	// "ExprHeredoc": {
-	// 	{"ExprHeredocEnd", `\1`, lexer.Pop()},
-	// 	lexer.Include("Expr"),
-	// },
+	"ExprHeredoc": {
+		{"ExprHeredocEnd", `\1`, lexer.Pop()},
+		lexer.Include("Expr"),
+	},
 	"LiteralTest": {
 		{`LITOne`, `ONE`, nil},
 		{`LITKeyword`, `SELECT|FROM|WHERE|LIKE`, nil},
+		{"EscapedBackref", `\\1`, nil},
 		{"Ident", `\w+`, nil},
 		{"Whitespace", `\s+`, nil},
 	},
@@ -108,16 +109,30 @@ func testLexer(t *testing.T, lex lexer.Definition) {
 			{"ExprEnd", "}"},
 			{"ExprStringEnd", "\""},
 		}},
-		// TODO(alecthomas): Once backreferences are supported, this will work.
-		// 		{"Backref", `EXPRTEST:<<EOF
-		// heredoc
-		// EOF`, []token{
-		// 			{"ExprHeredoc", "<<EOF"},
-		// 			{"Whitespace", "\n"},
-		// 			{"Ident", "heredoc"},
-		// 			{"Whitespace", "\n"},
-		// 			{"ExprHeredocEnd", "EOF"},
-		// 		}},
+		{"Backref", `EXPRTEST:<<EOF
+heredoc
+EOF`, []token{
+			{"ExprHeredoc", "<<EOF"},
+			{"Whitespace", "\n"},
+			{"Ident", "heredoc"},
+			{"Whitespace", "\n"},
+			{"ExprHeredocEnd", "EOF"},
+		}},
+		{"NestedBackref", `EXPRTEST:<<OUTER
+<<INNER
+text
+INNER
+OUTER`, []token{
+			{"ExprHeredoc", "<<OUTER"},
+			{"Whitespace", "\n"},
+			{"ExprHeredoc", "<<INNER"},
+			{"Whitespace", "\n"},
+			{"Ident", "text"},
+			{"Whitespace", "\n"},
+			{"ExprHeredocEnd", "INNER"},
+			{"Whitespace", "\n"},
+			{"ExprHeredocEnd", "OUTER"},
+		}},
 		{"CaseInsensitiveSimple", `CITEST:hello aBC world`, []token{
 			{"Ident", "hello"},
 			{"Whitespace", " "},
@@ -140,6 +155,9 @@ func testLexer(t *testing.T, lex lexer.Definition) {
 		}},
 		{"OneLiteralAtEnd", `LITTEST:ONE`, []token{
 			{"LITOne", "ONE"},
+		}},
+		{"EscapedBackref", `LITTEST:\1`, []token{
+			{"EscapedBackref", `\1`},
 		}},
 		{"KeywordLiteralAtEnd", `LITTEST:SELECT`, []token{
 			{"LITKeyword", "SELECT"},
@@ -222,6 +240,12 @@ func testLexer(t *testing.T, lex lexer.Definition) {
 			assert.Equal(t, test.expected, actual)
 		})
 	}
+	t.Run("EmptyBackref", func(t *testing.T) {
+		l, err := lex.Lex("", strings.NewReader("EXPRTEST:<<\ntext"))
+		assert.NoError(t, err)
+		_, err = lexer.ConsumeAll(l)
+		assert.EqualError(t, err, `1:12: lexer: rule "ExprHeredocEnd": did not consume any input`)
+	})
 }
 
 func TestLexerConformanceGenerated(t *testing.T) {
