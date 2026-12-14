@@ -105,12 +105,15 @@ func (u *union) GoString() string { return u.typ.Name() }
 
 func (u *union) Parse(ctx *parseContext, parent reflect.Value) (out []reflect.Value, err error) {
 	defer ctx.printTrace(u)()
-	vals, err := u.disjunction.Parse(ctx, parent)
+	vals, member, err := u.disjunction.parse(ctx, parent)
 	if err != nil {
 		return nil, err
 	}
+	if member < 0 {
+		return vals, nil
+	}
 	for i := range vals {
-		vals[i] = maybeRef(u.members[i], vals[i]).Convert(u.typ)
+		vals[i] = maybeRef(u.members[member], vals[i]).Convert(u.typ)
 	}
 	return vals, nil
 }
@@ -329,18 +332,24 @@ func (d *disjunction) String() string   { return ebnf(d) }
 func (d *disjunction) GoString() string { return "disjunction{}" }
 
 func (d *disjunction) Parse(ctx *parseContext, parent reflect.Value) (out []reflect.Value, err error) {
+	out, _, err = d.parse(ctx, parent)
+	return out, err
+}
+
+func (d *disjunction) parse(ctx *parseContext, parent reflect.Value) (out []reflect.Value, matched int, err error) {
 	defer ctx.printTrace(d)()
+	matched = -1
 	var (
 		deepestError = 0
 		firstError   error
 		firstValues  []reflect.Value
 	)
-	for _, a := range d.nodes {
+	for i, a := range d.nodes {
 		branch := ctx.Branch()
 		if value, err := a.Parse(branch, parent); err != nil {
 			// If this branch progressed too far and still didn't match, error out.
 			if ctx.Stop(err, branch) {
-				return value, err
+				return value, -1, err
 			}
 			// Show the closest error returned. The idea here is that the further the parser progresses
 			// without error, the more difficult it is to trace the error back to its root.
@@ -356,14 +365,14 @@ func (d *disjunction) Parse(ctx *parseContext, parent reflect.Value) (out []refl
 				panic(Errorf(bt.Pos, "branch %s was accepted but did not progress the lexer at %s (%q)", a, bt.Pos, bt.Value))
 			}
 			ctx.Accept(branch)
-			return value, nil
+			return value, i, nil
 		}
 	}
 	if firstError != nil {
 		ctx.MaybeUpdateError(firstError)
-		return firstValues, firstError
+		return firstValues, -1, firstError
 	}
-	return nil, nil
+	return nil, -1, nil
 }
 
 // <node> ...
@@ -587,8 +596,8 @@ func maybeRef(tmpl reflect.Type, strct reflect.Value) reflect.Value {
 		if strct.CanAddr() {
 			return strct.Addr()
 		}
-		ptr := reflect.New(tmpl)
-		ptr.Set(strct)
+		ptr := reflect.New(tmpl.Elem())
+		ptr.Elem().Set(strct)
 		return ptr
 	}
 	return strct
