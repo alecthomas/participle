@@ -15,7 +15,18 @@ import (
 )
 
 var conformanceLexer = lexer.MustStateful(lexer.Rules{
+	"Pair": {
+		{"PairFirst", `\1`, lexer.Pop()},
+		{"PairSecond", `\2`, lexer.Pop()},
+		{"PairOther", `[a-z]`, lexer.Pop()},
+	},
+	"Retry": {
+		{"RetryRef", `\2!`, lexer.Pop()},
+		{"RetryOther", `!`, lexer.Pop()},
+	},
 	"Root": {
+		{"RetryOpen", `RETRYTEST:([ab]*):(?:([ab]*)x|ay){2}`, lexer.Push("Retry")},
+		{"PairOpen", `PAIRTEST:([a-z])([a-z])`, lexer.Push("Pair")},
 		{"ExprTest", `EXPRTEST:`, lexer.Push("ExprTest")},
 		{"LiteralTest", `LITTEST:`, lexer.Push("LiteralTest")},
 		{"CaseInsensitiveTest", `CITEST:`, lexer.Push("CaseInsensitiveTest")},
@@ -82,6 +93,18 @@ func testLexer(t *testing.T, lex lexer.Definition) {
 		input    string
 		expected []token
 	}{
+		{"FailedAlternativePreservesCapture", `RETRYTEST:a:xay!`, []token{
+			{"RetryOpen", "RETRYTEST:a:xay"},
+			{"RetryRef", "!"},
+		}},
+		{"SecondCapture", `PAIRTEST:abb`, []token{
+			{"PairOpen", "PAIRTEST:ab"},
+			{"PairSecond", "b"},
+		}},
+		{"FirstCapture", `PAIRTEST:aba`, []token{
+			{"PairOpen", "PAIRTEST:ab"},
+			{"PairFirst", "a"},
+		}},
 		{"ExprPush", `EXPRTEST:"${"Hello ${name + "!"}"}"`, []token{
 			{"ExprString", "\""},
 			{"Expr", "${"},

@@ -170,10 +170,23 @@ func generateRegexMatch(w io.Writer, lexerName, name, pattern string) error {
 	if err != nil {
 		return err
 	}
-	ids := map[string]int{}
+	type matcherKey struct {
+		op      syntax.Op
+		pattern string
+		node    *syntax.Regexp
+	}
+	keyFor := func(re *syntax.Regexp) matcherKey {
+		// String omits capture numbers. Only share matchers that write
+		// capture slots when Simplify reused the same subtree.
+		if re.MaxCap() > 0 {
+			return matcherKey{node: re}
+		}
+		return matcherKey{op: re.Op, pattern: re.String()}
+	}
+	ids := map[matcherKey]int{}
 	idn := 0
 	reid := func(re *syntax.Regexp) int {
-		key := re.Op.String() + ":" + re.String()
+		key := keyFor(re)
 		id, ok := ids[key]
 		if ok {
 			return id
@@ -184,13 +197,14 @@ func generateRegexMatch(w io.Writer, lexerName, name, pattern string) error {
 		return id
 	}
 	exists := func(re *syntax.Regexp) bool {
-		key := re.Op.String() + ":" + re.String()
+		key := keyFor(re)
 		_, ok := ids[key]
 		return ok
 	}
 	re = re.Simplify()
 	fmt.Fprintf(w, "// %s\n", re)
 	fmt.Fprintf(w, "func match%s%s(s string, p int, backrefs []string) (groups [%d]int) {\n", lexerName, name, 2*re.MaxCap()+2)
+	root := re
 	flattened := flatten(re)
 
 	// Fast-path a single literal.
@@ -377,8 +391,29 @@ func generateRegexMatch(w io.Writer, lexerName, name, pattern string) error {
 			panic("??")
 
 		case syntax.OpConcat: // matches concatenation of Subs
+			// A failed inner concatenation can be retried by an enclosing
+			// alternative or repetition. Preserve captures written before
+			// the last child, which may still fail.
+			restore := ""
+			if re != root {
+				lo, hi := 0, 0
+				for _, sub := range re.Sub[:len(re.Sub)-1] {
+					for _, part := range flatten(sub) {
+						if part.Op == syntax.OpCapture {
+							if lo == 0 || part.Cap*2 < lo {
+								lo = part.Cap * 2
+							}
+							hi = max(hi, part.Cap*2+2)
+						}
+					}
+				}
+				if hi > 0 {
+					fmt.Fprintf(w, "saved := [%d]int(groups[%d:%d])\n", hi-lo, lo, hi)
+					restore = fmt.Sprintf("copy(groups[%d:%d], saved[:]); ", lo, hi)
+				}
+			}
 			for _, sub := range re.Sub {
-				fmt.Fprintf(w, "if p = l%d(s, p); p == -1 { return -1 }\n", reid(sub))
+				fmt.Fprintf(w, "if p = l%d(s, p); p == -1 { %sreturn -1 }\n", reid(sub), restore)
 			}
 			fmt.Fprintf(w, "return p\n")
 
