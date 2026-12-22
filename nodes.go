@@ -547,7 +547,8 @@ func conform(t reflect.Type, values []reflect.Value) (out []reflect.Value, err e
 			v.SetUint(n)
 
 		case reflect.Bool:
-			v = reflect.ValueOf(true)
+			v = reflect.New(t).Elem()
+			v.SetBool(true)
 
 		case reflect.Float32, reflect.Float64:
 			n, err := strconv.ParseFloat(v.String(), sizeOfKind(kind))

@@ -1172,6 +1172,20 @@ func TestCustomBoolIfSet(t *testing.T) {
 	assert.Equal(t, &G{false}, g)
 }
 
+func TestCustomBoolSlice(t *testing.T) {
+	type MyBool bool
+	type G struct {
+		Values []MyBool `@"x"*`
+	}
+
+	p, err := participle.Build[G]()
+	assert.NoError(t, err)
+
+	g, err := p.ParseString("", `x x`)
+	assert.NoError(t, err)
+	assert.Equal(t, &G{[]MyBool{true, true}}, g)
+}
+
 func TestPointerToList(t *testing.T) {
 	type grammar struct {
 		List *[]string `@Ident*`
