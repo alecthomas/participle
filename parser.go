@@ -41,12 +41,14 @@ type Parser[G any] struct {
 
 // ParserForProduction returns a new parser for the given production in grammar G.
 func ParserForProduction[P, G any](parser *Parser[G]) (*Parser[P], error) {
-	t := reflect.TypeOf(*new(P))
+	t := reflect.TypeFor[P]()
 	_, ok := parser.typeNodes[t]
 	if !ok {
 		return nil, fmt.Errorf("parser does not contain a production of type %s", t)
 	}
-	return (*Parser[P])(parser), nil
+	sub := &Parser[P]{parserOptions: parser.parserOptions}
+	sub.rootType = t
+	return sub, nil
 }
 
 // MustBuild calls Build[G](options...) and panics if an error occurs.
