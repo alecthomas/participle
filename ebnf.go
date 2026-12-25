@@ -20,7 +20,7 @@ type ebnfp struct {
 func ebnf(n node) string {
 	outp := []*ebnfp{}
 	switch n.(type) {
-	case *strct:
+	case *strct, *union:
 		buildEBNF(true, n, map[node]bool{}, nil, &outp)
 		out := []string{}
 		for _, p := range outp {
@@ -33,6 +33,10 @@ func ebnf(n node) string {
 		buildEBNF(true, n, map[node]bool{}, out, &outp)
 		return out.out
 	}
+}
+
+func ebnfProductionName(name string) string {
+	return strings.ToUpper(name[:1]) + name[1:]
 }
 
 func buildEBNF(root bool, n node, seen map[node]bool, p *ebnfp, outp *[]*ebnfp) {
@@ -52,7 +56,7 @@ func buildEBNF(root bool, n node, seen map[node]bool, p *ebnfp, outp *[]*ebnfp) 
 		}
 
 	case *union:
-		name := strings.ToUpper(n.typ.Name()[:1]) + n.typ.Name()[1:]
+		name := ebnfProductionName(n.typ.Name())
 		if p != nil {
 			p.out += name
 		}
@@ -74,7 +78,7 @@ func buildEBNF(root bool, n node, seen map[node]bool, p *ebnfp, outp *[]*ebnfp) 
 		p.out += "<" + strings.ToLower(n.typ.Name()) + ">"
 
 	case *strct:
-		name := strings.ToUpper(n.typ.Name()[:1]) + n.typ.Name()[1:]
+		name := ebnfProductionName(n.typ.Name())
 		if p != nil {
 			p.out += name
 		}

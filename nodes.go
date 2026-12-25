@@ -100,7 +100,7 @@ type union struct {
 	disjunction disjunction
 }
 
-func (u *union) String() string   { return ebnf(u) }
+func (u *union) String() string   { return ebnfProductionName(u.typ.Name()) }
 func (u *union) GoString() string { return u.typ.Name() }
 
 func (u *union) Parse(ctx *parseContext, parent reflect.Value) (out []reflect.Value, err error) {
