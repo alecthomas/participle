@@ -668,6 +668,35 @@ func setField(tokens []lexer.Token, strct reflect.Value, field structLexerField,
 				}
 				f.Set(reflect.Append(f, eltValue))
 			}
+		} else if sliceElemType.Kind() != reflect.Interface && (sliceElemType.Implements(textUnmarshalerType) || reflect.PointerTo(sliceElemType).Implements(textUnmarshalerType)) {
+			targetType := sliceElemType
+			if targetType.Kind() == reflect.Pointer {
+				targetType = targetType.Elem()
+			}
+			out := make([]reflect.Value, 0, len(fieldValue))
+			for _, v := range fieldValue {
+				if raw, ok := v.Interface().(string); ok {
+					d := reflect.New(targetType).Interface().(encoding.TextUnmarshaler)
+					if err := d.UnmarshalText([]byte(raw)); err != nil {
+						return Wrapf(pos, err, "failed to unmarshal text")
+					}
+					eltValue := reflect.ValueOf(d)
+					if sliceElemType.Kind() != reflect.Pointer {
+						eltValue = eltValue.Elem()
+					}
+					out = append(out, eltValue)
+					continue
+				}
+				conformed, err := conform(sliceElemType, []reflect.Value{v})
+				if err != nil {
+					return Wrapf(pos, err, "failed to conform")
+				}
+				if len(conformed) == 0 {
+					break
+				}
+				out = append(out, conformed...)
+			}
+			f.Set(reflect.Append(f, out...))
 		} else {
 			fieldValue, err = conform(sliceElemType, fieldValue)
 			if err != nil {

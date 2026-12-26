@@ -1,6 +1,7 @@
 package participle_test
 
 import (
+	"encoding"
 	"errors"
 	"fmt"
 	"math"
@@ -657,6 +658,252 @@ func TestTextUnmarshalerInterface(t *testing.T) {
 	actual, err := parser.ParseString("", "a a a")
 	assert.NoError(t, err)
 	assert.Equal(t, expected, actual)
+}
+
+var errInvalidText = errors.New("invalid value")
+
+type textUnmarshalerStruct struct {
+	Value string
+}
+
+func (u *textUnmarshalerStruct) UnmarshalText(text []byte) error {
+	if string(text) == "bad" {
+		return errInvalidText
+	}
+	u.Value = "unmarshaled:" + string(text)
+	return nil
+}
+
+type subGrammarTextUnmarshaler struct {
+	Value string `@Ident`
+}
+
+func (u *subGrammarTextUnmarshaler) UnmarshalText(text []byte) error {
+	u.Value = "unmarshaled:" + string(text)
+	return nil
+}
+
+type parseableTextUnmarshaler string
+
+func (p *parseableTextUnmarshaler) Parse(lex *lexer.PeekingLexer) error {
+	tok := lex.Peek()
+	if tok.EOF() {
+		return participle.NextMatch
+	}
+	*p = parseableTextUnmarshaler("parsed:" + lex.Next().Value)
+	return nil
+}
+
+func (p *parseableTextUnmarshaler) UnmarshalText(text []byte) error {
+	*p = parseableTextUnmarshaler("unmarshaled:" + string(text))
+	return nil
+}
+
+type textUnmarshalerUnion interface {
+	encoding.TextUnmarshaler
+	textUnmarshalerUnionMember()
+}
+
+type textUnmarshalerUnionA struct {
+	Value string `@Ident`
+}
+
+func (a *textUnmarshalerUnionA) UnmarshalText(text []byte) error {
+	a.Value = "unmarshaled:" + string(text)
+	return nil
+}
+
+func (*textUnmarshalerUnionA) textUnmarshalerUnionMember() {}
+
+type captureAndTextUnmarshaler struct {
+	Value string
+}
+
+func (c *captureAndTextUnmarshaler) Capture(values []string) error {
+	c.Value = "captured:" + strings.Join(values, ",")
+	return nil
+}
+
+func (c *captureAndTextUnmarshaler) UnmarshalText(text []byte) error {
+	c.Value = "unmarshaled:" + string(text)
+	return nil
+}
+
+func TestTextUnmarshalerSlice(t *testing.T) {
+	t.Run("ValueSlice", func(t *testing.T) {
+		type grammar struct {
+			Items []textUnmarshalerStruct `@Ident+`
+		}
+
+		parser := mustTestParser[grammar](t)
+		actual, err := parser.ParseString("", "foo bar")
+		assert.NoError(t, err)
+		assert.Equal(t, &grammar{
+			Items: []textUnmarshalerStruct{
+				{Value: "unmarshaled:foo"},
+				{Value: "unmarshaled:bar"},
+			},
+		}, actual)
+	})
+
+	t.Run("PointerSlice", func(t *testing.T) {
+		type grammar struct {
+			Items []*textUnmarshalerStruct `@Ident+`
+		}
+
+		parser := mustTestParser[grammar](t)
+		actual, err := parser.ParseString("", "foo bar")
+		assert.NoError(t, err)
+		assert.Equal(t, &grammar{
+			Items: []*textUnmarshalerStruct{
+				{Value: "unmarshaled:foo"},
+				{Value: "unmarshaled:bar"},
+			},
+		}, actual)
+	})
+
+	t.Run("NonStructSlice", func(t *testing.T) {
+		type grammar struct {
+			Counts []unmarshallableCount `@Ident+`
+		}
+
+		parser := mustTestParser[grammar](t)
+		actual, err := parser.ParseString("", "a bb ccc")
+		assert.NoError(t, err)
+		assert.Equal(t, &grammar{
+			Counts: []unmarshallableCount{1, 2, 3},
+		}, actual)
+	})
+
+	t.Run("RepeatedLiterals", func(t *testing.T) {
+		type grammar struct {
+			Items []textUnmarshalerStruct `@("alpha" | "beta")+`
+		}
+
+		parser := mustTestParser[grammar](t)
+		actual, err := parser.ParseString("", "alpha beta alpha")
+		assert.NoError(t, err)
+		assert.Equal(t, &grammar{
+			Items: []textUnmarshalerStruct{
+				{Value: "unmarshaled:alpha"},
+				{Value: "unmarshaled:beta"},
+				{Value: "unmarshaled:alpha"},
+			},
+		}, actual)
+	})
+
+	t.Run("ErrorPropagation", func(t *testing.T) {
+		type grammar struct {
+			Items []textUnmarshalerStruct `@Ident+`
+		}
+
+		parser := mustTestParser[grammar](t)
+		_, err := parser.ParseString("test.in", "foo bad")
+		assert.Error(t, err)
+		assert.True(t, errors.Is(err, errInvalidText))
+
+		var perr participle.Error
+		assert.True(t, errors.As(err, &perr))
+		assert.Equal(t, lexer.Position{
+			Filename: "test.in",
+			Offset:   4,
+			Line:     1,
+			Column:   5,
+		}, perr.Position())
+		assert.Equal(t, "failed to unmarshal text: invalid value", perr.Message())
+	})
+
+	t.Run("CaptureTakesPrecedence", func(t *testing.T) {
+		type grammar struct {
+			Items []captureAndTextUnmarshaler `@Ident+`
+		}
+
+		parser := mustTestParser[grammar](t)
+		actual, err := parser.ParseString("", "foo bar")
+		assert.NoError(t, err)
+		assert.Equal(t, &grammar{
+			Items: []captureAndTextUnmarshaler{
+				{Value: "captured:foo"},
+				{Value: "captured:bar"},
+			},
+		}, actual)
+	})
+
+	t.Run("SubGrammarValueSlice", func(t *testing.T) {
+		type grammar struct {
+			Items []subGrammarTextUnmarshaler `@@+`
+		}
+
+		parser := mustTestParser[grammar](t)
+		actual, err := parser.ParseString("", "foo bar")
+		assert.NoError(t, err)
+		assert.Equal(t, &grammar{
+			Items: []subGrammarTextUnmarshaler{
+				{Value: "foo"},
+				{Value: "bar"},
+			},
+		}, actual)
+	})
+
+	t.Run("SubGrammarPointerSlice", func(t *testing.T) {
+		type grammar struct {
+			Items []*subGrammarTextUnmarshaler `@@+`
+		}
+
+		parser := mustTestParser[grammar](t)
+		actual, err := parser.ParseString("", "foo bar")
+		assert.NoError(t, err)
+		assert.Equal(t, &grammar{
+			Items: []*subGrammarTextUnmarshaler{
+				{Value: "foo"},
+				{Value: "bar"},
+			},
+		}, actual)
+	})
+
+	t.Run("ParseableSlice", func(t *testing.T) {
+		type grammar struct {
+			Values []parseableTextUnmarshaler `@@+`
+		}
+
+		parser := mustTestParser[grammar](t)
+		actual, err := parser.ParseString("", "foo bar")
+		assert.NoError(t, err)
+		assert.Equal(t, &grammar{
+			Values: []parseableTextUnmarshaler{"parsed:foo", "parsed:bar"},
+		}, actual)
+	})
+
+	t.Run("ParseablePointerSlice", func(t *testing.T) {
+		type grammar struct {
+			Values []*parseableTextUnmarshaler `@@+`
+		}
+
+		parser := mustTestParser[grammar](t)
+		actual, err := parser.ParseString("", "foo bar")
+		assert.NoError(t, err)
+		foo := parseableTextUnmarshaler("parsed:foo")
+		bar := parseableTextUnmarshaler("parsed:bar")
+		assert.Equal(t, &grammar{
+			Values: []*parseableTextUnmarshaler{&foo, &bar},
+		}, actual)
+	})
+
+	t.Run("InterfaceElementSlice", func(t *testing.T) {
+		type grammar struct {
+			Items []textUnmarshalerUnion `@@+`
+		}
+
+		parser := mustTestParser[grammar](t, participle.Union[textUnmarshalerUnion](&textUnmarshalerUnionA{}))
+		actual, err := parser.ParseString("", "foo bar")
+		assert.NoError(t, err)
+		assert.Equal(t, &grammar{
+			Items: []textUnmarshalerUnion{
+				&textUnmarshalerUnionA{Value: "foo"},
+				&textUnmarshalerUnionA{Value: "bar"},
+			},
+		}, actual)
+	})
 }
 
 func TestLiteralTypeConstraint(t *testing.T) {
