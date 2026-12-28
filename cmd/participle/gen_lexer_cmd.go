@@ -75,10 +75,11 @@ var (
 		"IsReturn": func(r lexer.Rule) bool {
 			return r == lexer.ReturnRule
 		},
-		"OrderRules": orderRules,
-		"HaveBackrefs": func(def *lexer.StatefulDefinition, state string) bool {
+		"OrderRules":  orderRules,
+		"HasBackrefs": hasBackrefs,
+		"StateHasBackrefs": func(def *lexer.StatefulDefinition, state string) bool {
 			for _, rule := range def.Rules()[state] {
-				if codegenBackrefRe.MatchString(rule.Pattern) {
+				if hasBackrefs(rule.Pattern) {
 					return true
 				}
 			}
@@ -138,25 +139,56 @@ func orderRules(rules lexer.Rules) []orderedRule {
 	return orderedRules
 }
 
+func hasBackrefs(pattern string) bool {
+	for _, match := range codegenBackrefRe.FindAllStringSubmatch(pattern, -1) {
+		if len(match[1])%2 != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func generateRegexMatch(w io.Writer, lexerName, name, pattern string) error {
-	if codegenBackrefRe.FindStringIndex(pattern) != nil {
-		fmt.Fprintf(w, "func match%s%s(s string, p int, backrefs []string) (groups []int) {\n", lexerName, name)
-		fmt.Fprintf(w, "  re, err := lexer.BackrefRegex(%sBackRefCache, %q, backrefs)\n", lexerName, pattern)
-		fmt.Fprintf(w, "  if err != nil { panic(fmt.Sprintf(\"%%s: %%s\", err, backrefs)) }\n")
-		fmt.Fprintf(w, "  return re.FindStringSubmatchIndex(s[p:])\n")
-		fmt.Fprintf(w, "}\n")
+	if hasBackrefs(pattern) {
+		fmt.Fprintf(w, `func match%s%s(s string, p int, backrefs []string) ([]int, error) {
+	re, err := lexer.BackrefRegex(&%sBackRefCache, %q, backrefs)
+	if err != nil {
+		return nil, err
+	}
+	groups := re.FindStringSubmatchIndex(s[p:])
+	for i, offset := range groups {
+		if offset >= 0 {
+			groups[i] = p + offset
+		}
+	}
+	return groups, nil
+}
+`, lexerName, name, lexerName, pattern)
 		return nil
 	}
 	re, err := syntax.Parse(pattern, syntax.Perl)
 	if err != nil {
 		return err
 	}
-	ids := map[string]int{}
+	type matcherKey struct {
+		op      syntax.Op
+		pattern string
+		node    *syntax.Regexp
+	}
+	keyFor := func(re *syntax.Regexp) matcherKey {
+		// String omits capture numbers. Only share matchers that write
+		// capture slots when Simplify reused the same subtree.
+		if re.MaxCap() > 0 {
+			return matcherKey{node: re}
+		}
+		return matcherKey{op: re.Op, pattern: re.String()}
+	}
+	ids := map[matcherKey]int{}
 	idn := 0
 	seq := 0
 	questSkips := map[*syntax.Regexp]bool{}
 	reid := func(re *syntax.Regexp) int {
-		key := re.Op.String() + ":" + re.String()
+		key := keyFor(re)
 		id, ok := ids[key]
 		if ok {
 			return id
@@ -167,13 +199,14 @@ func generateRegexMatch(w io.Writer, lexerName, name, pattern string) error {
 		return id
 	}
 	exists := func(re *syntax.Regexp) bool {
-		key := re.Op.String() + ":" + re.String()
+		key := keyFor(re)
 		_, ok := ids[key]
 		return ok
 	}
 	re = re.Simplify()
 	fmt.Fprintf(w, "// %s\n", re)
 	fmt.Fprintf(w, "func match%s%s(s string, p int, backrefs []string) (groups [%d]int) {\n", lexerName, name, 2*re.MaxCap()+2)
+	root := re
 	flattened := flatten(re)
 
 	// Pre-mark quest closures that appear as direct sub-expressions of a
@@ -391,7 +424,28 @@ func generateRegexMatch(w io.Writer, lexerName, name, pattern string) error {
 					questSkips[sub] = true
 				}
 			}
-			emitConcatWithQuest(w, re, reid, &seq, questSkips)
+			// A failed inner concatenation can be retried by an enclosing
+			// alternative or repetition. Preserve captures written before
+			// the last child, which may still fail.
+			restore := ""
+			if re != root {
+				lo, hi := 0, 0
+				for _, sub := range re.Sub[:len(re.Sub)-1] {
+					for _, part := range flatten(sub) {
+						if part.Op == syntax.OpCapture {
+							if lo == 0 || part.Cap*2 < lo {
+								lo = part.Cap * 2
+							}
+							hi = max(hi, part.Cap*2+2)
+						}
+					}
+				}
+				if hi > 0 {
+					fmt.Fprintf(w, "saved := [%d]int(groups[%d:%d])\n", hi-lo, lo, hi)
+					restore = fmt.Sprintf("copy(groups[%d:%d], saved[:]); ", lo, hi)
+				}
+			}
+			emitConcatWithQuest(w, re, reid, &seq, questSkips, restore)
 
 		case syntax.OpAlternate: // matches alternation of Subs
 			for _, sub := range re.Sub {
@@ -437,12 +491,12 @@ func generateRegexMatch(w io.Writer, lexerName, name, pattern string) error {
 // backtracking without allocations (closures keep returning a single int).
 // seq provides unique suffixes for labels and variables and must persist
 // across sibling concats in the same generated function.
-func emitConcatWithQuest(w io.Writer, re *syntax.Regexp, reid func(re *syntax.Regexp) int, seq *int, questSkips map[*syntax.Regexp]bool) {
+func emitConcatWithQuest(w io.Writer, re *syntax.Regexp, reid func(re *syntax.Regexp) int, seq *int, questSkips map[*syntax.Regexp]bool, restore string) {
 	var emit func(subs []*syntax.Regexp, onFail string)
 	emit = func(subs []*syntax.Regexp, onFail string) {
 		fail := func() {
 			if onFail == "" {
-				fmt.Fprintf(w, "return -1\n")
+				fmt.Fprintf(w, "%sreturn -1\n", restore)
 			} else {
 				fmt.Fprintf(w, "goto %s\n", onFail)
 			}
