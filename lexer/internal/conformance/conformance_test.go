@@ -30,6 +30,8 @@ var conformanceLexer = lexer.MustStateful(lexer.Rules{
 		{"ExprTest", `EXPRTEST:`, lexer.Push("ExprTest")},
 		{"LiteralTest", `LITTEST:`, lexer.Push("LiteralTest")},
 		{"CaseInsensitiveTest", `CITEST:`, lexer.Push("CaseInsensitiveTest")},
+		{"UnicodeTest", `UNITEST:`, lexer.Push("UnicodeTest")},
+		{"DotTest", `DOTTEST:`, lexer.Push("DotTest")},
 		// Use this to test \b at very start of the string!
 		{"WordBoundaryTest", `\bWBTEST:`, lexer.Push("WordBoundaryTest")},
 	},
@@ -69,6 +71,21 @@ var conformanceLexer = lexer.MustStateful(lexer.Rules{
 	"CaseInsensitiveTest": {
 		{`ABCWord`, `[aA][bB][cC]`, nil},
 		{`CIKeyword`, `(?i)(SELECT|from|WHERE|LIKE)`, nil},
+		{"Ident", `\w+`, nil},
+		{"Whitespace", `\s+`, nil},
+	},
+	"UnicodeTest": {
+		{`Pound`, `£`, nil},
+		{`Cafe`, `café`, nil},
+		{`Euro`, `€`, nil},
+		{`CIAccent`, `(?i)é`, nil},
+		{"Ident", `\w+`, nil},
+		{"Whitespace", `\s+`, nil},
+	},
+	"DotTest": {
+		{`DotComment`, `#.*`, nil},
+		{`DotOne`, `@.`, nil},
+		{`AnyCharOne`, `(?s)~.`, nil},
 		{"Ident", `\w+`, nil},
 		{"Whitespace", `\s+`, nil},
 	},
@@ -244,6 +261,29 @@ OUTER`, []token{
 			{"Ident", "900"},
 			{"Whitespace", " "},
 			{"Ident", "world"},
+		}},
+		{"UnicodeLiterals", "UNITEST:£ café € é É", []token{
+			{"Pound", "£"},
+			{"Whitespace", " "},
+			{"Cafe", "café"},
+			{"Whitespace", " "},
+			{"Euro", "€"},
+			{"Whitespace", " "},
+			{"CIAccent", "é"},
+			{"Whitespace", " "},
+			{"CIAccent", "É"},
+		}},
+		{"DotCommentAtEndOfInput", `DOTTEST:# hi`, []token{
+			{"DotComment", "# hi"},
+		}},
+		{"DotCommentEmpty", `DOTTEST:#`, []token{
+			{"DotComment", "#"},
+		}},
+		{"DotMatchesLastChar", `DOTTEST:@a`, []token{
+			{"DotOne", "@a"},
+		}},
+		{"AnyCharMatchesMultibyteAtEnd", `DOTTEST:~é`, []token{
+			{"AnyCharOne", "~é"},
 		}},
 	}
 	symbols := lexer.SymbolsByRune(lex)

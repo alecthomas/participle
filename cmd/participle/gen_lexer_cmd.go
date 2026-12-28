@@ -209,7 +209,7 @@ func generateRegexMatch(w io.Writer, lexerName, name, pattern string) error {
 
 	// Fast-path a single literal.
 	if len(flattened) == 1 && re.Op == syntax.OpLiteral {
-		n := utf8.RuneCountInString(string(re.Rune))
+		n := len(string(re.Rune))
 		if re.Flags&syntax.FoldCase != 0 {
 			fmt.Fprintf(w, "if p+%d <= len(s) && strings.EqualFold(s[p:p+%d], %q) {\n", n, n, string(re.Rune))
 		} else {
@@ -244,7 +244,7 @@ func generateRegexMatch(w io.Writer, lexerName, name, pattern string) error {
 			fmt.Fprintf(w, "return -1\n")
 
 		case syntax.OpLiteral: // matches Runes sequence
-			n := utf8.RuneCountInString(string(re.Rune))
+			n := len(string(re.Rune))
 			if re.Flags&syntax.FoldCase != 0 {
 				if n == 1 && !unicode.IsLetter(re.Rune[0]) {
 					fmt.Fprintf(w, "if p < len(s) && s[p] == %q { return p+1 }\n", re.Rune[0])
@@ -321,19 +321,20 @@ func generateRegexMatch(w io.Writer, lexerName, name, pattern string) error {
 			fmt.Fprintf(w, "return -1\n")
 
 		case syntax.OpAnyCharNotNL: // matches any character except newline
+			fmt.Fprintf(w, "if len(s) <= p { return -1 }\n")
 			fmt.Fprintf(w, "var (rn rune; n int)\n")
 			decodeRune(w, "p", "rn", "n")
-			fmt.Fprintf(w, "if len(s) <= p+n || rn == '\\n' { return -1 }\n")
+			fmt.Fprintf(w, "if rn == '\\n' { return -1 }\n")
 			fmt.Fprintf(w, "return p+n\n")
 
 		case syntax.OpAnyChar: // matches any character
+			fmt.Fprintf(w, "if len(s) <= p { return -1 }\n")
 			fmt.Fprintf(w, "var n int\n")
 			fmt.Fprintf(w, "if s[p] < utf8.RuneSelf {\n")
 			fmt.Fprintf(w, "  n = 1\n")
 			fmt.Fprintf(w, "} else {\n")
 			fmt.Fprintf(w, "  _, n = utf8.DecodeRuneInString(s[p:])\n")
 			fmt.Fprintf(w, "}\n")
-			fmt.Fprintf(w, "if len(s) <= p+n { return -1 }\n")
 			fmt.Fprintf(w, "return p+n\n")
 
 		case syntax.OpWordBoundary, syntax.OpNoWordBoundary,
