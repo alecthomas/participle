@@ -142,6 +142,17 @@ func TestStatefulLexer(t *testing.T) {
 			input:  `hello.world `,
 			tokens: []string{"hello", ".", "world"},
 		},
+		{name: "UnicodeRuleNames",
+			rules: lexer.Rules{
+				"Root": {
+					{"élide", "a", nil},
+					{"Élide", "b", nil},
+					{"文字", "c", nil},
+				},
+			},
+			input:  "abc",
+			tokens: []string{"b", "c"},
+		},
 		{name: "NoMatchLongest",
 			rules: lexer.Rules{
 				"Root": {
