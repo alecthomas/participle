@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+	"unicode/utf8"
 )
 
 var (
@@ -260,9 +261,10 @@ func New(rules Rules) (*StatefulDefinition, error) {
 					return nil, fmt.Errorf("lexer: %s.%d: %w", key, i, err)
 				}
 			}
+			first, _ := utf8.DecodeRuneInString(rule.Name)
 			compiled[key] = append(compiled[key], compiledRule{
 				Rule:   rule,
-				ignore: len(rule.Name) > 0 && unicode.IsLower(rune(rule.Name[0])),
+				ignore: unicode.IsLower(first),
 				RE:     re,
 			})
 		}
