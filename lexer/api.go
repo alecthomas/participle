@@ -3,6 +3,7 @@ package lexer
 import (
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -134,11 +135,11 @@ func (p Position) GoString() string {
 }
 
 func (p Position) String() string {
-	filename := p.Filename
-	if filename == "" {
-		return fmt.Sprintf("%d:%d", p.Line, p.Column)
+	line, column := strconv.Itoa(p.Line), strconv.Itoa(p.Column)
+	if p.Filename == "" {
+		return line + ":" + column
 	}
-	return fmt.Sprintf("%s:%d:%d", filename, p.Line, p.Column)
+	return p.Filename + ":" + line + ":" + column
 }
 
 // A Token returned by a Lexer.
