@@ -105,6 +105,54 @@ func TestStatefulLexer(t *testing.T) {
 			input:  `\\1\\\1`,
 			tokens: []string{`\\1`, `\\\1`},
 		},
+		{name: "EscapedBackrefBeforeBackref",
+			rules: lexer.Rules{
+				"Root": {
+					{"Open", `<<(\w+):`, lexer.Push("Body")},
+				},
+				"Body": {
+					{"End", `\\1\1`, lexer.Pop()},
+				},
+			},
+			input:  `<<d:\1d`,
+			tokens: []string{`<<d:`, `\1d`},
+		},
+		{name: "EscapedBackrefBeforeBackrefNoWildcard",
+			rules: lexer.Rules{
+				"Root": {
+					{"Open", `<<(\w+):`, lexer.Push("Body")},
+				},
+				"Body": {
+					{"End", `\\1\1`, lexer.Pop()},
+				},
+			},
+			input: `<<d:9d`,
+			err:   `1:5: lexer: invalid input text "9d"`,
+		},
+		{name: "EscapedBackrefAfterBackref",
+			rules: lexer.Rules{
+				"Root": {
+					{"Open", `<<(\w+):`, lexer.Push("Body")},
+				},
+				"Body": {
+					{"End", `\1\\1`, lexer.Pop()},
+				},
+			},
+			input:  `<<END:END\1`,
+			tokens: []string{`<<END:`, `END\1`},
+		},
+		{name: "EscapedBackrefOutOfRange",
+			rules: lexer.Rules{
+				"Root": {
+					{"Open", `<<(\w+):`, lexer.Push("Body")},
+				},
+				"Body": {
+					{"End", `\\2\1`, lexer.Pop()},
+				},
+			},
+			input:  `<<END:\2END`,
+			tokens: []string{`<<END:`, `\2END`},
+		},
 		{name: "Recursive",
 			rules: lexer.Rules{
 				"Root": {
