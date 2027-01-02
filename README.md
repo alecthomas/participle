@@ -300,7 +300,7 @@ these tokens into Go values.
 The default lexer, if one is not explicitly configured, is based on the Go
 `text/scanner` package and thus produces tokens for C/Go-like source code. This
 is surprisingly useful, but if you do require more control over lexing the
-included stateful [`participle/lexer`](#markdown-stateful-lexer) lexer should
+included stateful [`participle/lexer`](#stateful-lexer) lexer should
 cover most other cases. If that in turn is not flexible enough, you can
 implement your own lexer.
 
